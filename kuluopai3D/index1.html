@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>魔法使的试炼 - Clow Card 3D Experience</title>
+    <style>
+        :root {
+            --magic-pink: #ffb7c5;
+            --magic-purple: #4b0082;
+            --magic-gold: #ffd700;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #050010;
+            font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+            color: white;
+        }
+
+        /* 加载动画 */
+        #loader {
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle, #2a0035 0%, #050010 100%);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            transition: opacity 0.5s;
+        }
+
+        .loading-circle {
+            width: 80px;
+            height: 80px;
+            border: 4px solid var(--magic-pink);
+            border-top-color: var(--magic-gold);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* UI 面板 */
+        #ui-panel {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(10px);
+            padding: 20px;
+            border-radius: 15px;
+            border: 1px solid var(--magic-pink);
+            z-index: 100;
+            width: 260px;
+        }
+
+        h2 { margin: 0 0 15px 0; color: var(--magic-pink); font-size: 1.2rem; text-shadow: 0 0 10px var(--magic-pink); }
+
+        .btn-group { display: grid; gap: 10px; }
+        
+        button, label {
+            background: rgba(255, 183, 197, 0.2);
+            border: 1px solid var(--magic-pink);
+            color: white;
+            padding: 8px 15px;
+            border-radius: 5px;
+            cursor: pointer;
+            text-align: center;
+            transition: 0.3s;
+            font-size: 14px;
+        }
+
+        button:hover, label:hover { background: var(--magic-pink); color: var(--magic-purple); }
+
+        input[type="file"] { display: none; }
+
+        /* 手势提示 */
+        #gesture-status {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255, 255, 255, 0.1);
+            padding: 10px 30px;
+            border-radius: 50px;
+            border: 1px solid var(--magic-gold);
+            font-weight: bold;
+            letter-spacing: 2px;
+            pointer-events: none;
+            z-index: 100;
+        }
+
+        /* 摄像头预览 */
+        #video-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            width: 180px;
+            height: 135px;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 2px solid var(--magic-gold);
+            transform: scaleX(-1);
+            background: #000;
+        }
+
+        #webcam { width: 100%; height: 100%; object-fit: cover; }
+
+        canvas#scene { position: fixed; inset: 0; }
+    </style>
+</head>
+<body>
+
+<div id="loader">
+    <div class="loading-circle"></div>
+    <p>正在注入魔力...</p>
+</div>
+
+<div id="ui-panel">
+    <h2>封印之书操作台</h2>
+    <div class="btn-group">
+        <label for="card-fronts">上传卡面图 (多选)</label>
+        <input type="file" id="card-fronts" multiple accept="image/*">
+        
+        <label for="card-back">上传卡背图</label>
+        <input type="file" id="card-back" accept="image/*">
+        
+        <button onclick="toggleFullscreen()">全屏切换</button>
+        <button id="bgm-btn">播放音乐</button>
+    </div>
+    <p style="font-size: 10px; margin-top: 15px; color: #aaa;">
+        🖐️ 张手: 解除封印 | ✊ 握拳: 收回 | ☝️ 指向: 观察
+    </p>
+</div>
+
+<div id="gesture-status">等待初始化...</div>
+
+<div id="video-container">
+    <video id="webcam" autoplay playsinline></video>
+</div>
+
+<canvas id="scene"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.2/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script>
+/**
+ * 魔法视觉专家系统 - 核心逻辑
+ */
+
+let scene, camera, renderer, clock;
+let magicCircle, cards = [], particles;
+let isUnsealed = false;
+let selectedCard = null;
+let lastGesture = "";
+
+const CONFIG = {
+    cardCount: 12,
+    cardWidth: 3,
+    cardHeight: 5.2,
+    colors: { pink: 0xffb7c5, gold: 0xffd700, purple: 0x4b0082 }
+};
+
+// 1. 初始化程序化纹理
+function createMagicCircleTexture() {
+    const size = 1024;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+
+    // 背景透明处理
+    ctx.clearRect(0, 0, size, size);
+
+    // 发光样式
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = "#ffb7c5";
+    ctx.strokeStyle = "#ffd700";
+    ctx.lineWidth = 8;
+
+    const center = size / 2;
+
+    // 绘制外圈
+    ctx.beginPath();
+    ctx.arc(center, center, 480, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 绘制六角星
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+        const angle = (i * Math.PI * 2) / 6 - Math.PI / 2;
+        const x = center + Math.cos(angle) * 450;
+        const y = center + Math.sin(angle) * 450;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // 绘制内部月亮
+    ctx.fillStyle = "#ffd700";
+    ctx.beginPath();
+    ctx.arc(center, center, 100, 0, Math.PI * 2);
+    ctx.fill();
+
+    return new THREE.CanvasTexture(canvas);
+}
+
+function createSakuraTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffb7c5';
+    ctx.beginPath();
+    ctx.moveTo(32, 10);
+    ctx.bezierCurveTo(45, 0, 55, 20, 32, 60);
+    ctx.bezierCurveTo(9, 20, 19, 0, 32, 10);
+    ctx.fill();
+    return new THREE.CanvasTexture(canvas);
+}
+
+// 2. 初始化 Three.js 场景
+function initScene() {
+    scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x050010, 0.05);
+
+    camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 5, 12);
+    camera.lookAt(0, 0, 0);
+
+    renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('scene'), antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setClearColor(0x050010);
+
+    // 灯光
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+    scene.add(ambientLight);
+    const pointLight = new THREE.PointLight(CONFIG.colors.pink, 2, 50);
+    pointLight.position.set(0, 10, 5);
+    scene.add(pointLight);
+
+    // 魔法阵地面
+    const circleGeo = new THREE.PlaneGeometry(15, 15);
+    const circleMat = new THREE.MeshBasicMaterial({ 
+        map: createMagicCircleTexture(), 
+        transparent: true, 
+        side: THREE.DoubleSide,
+        opacity: 0.8
+    });
+    magicCircle = new THREE.Mesh(circleGeo, circleMat);
+    magicCircle.rotation.x = -Math.PI / 2;
+    magicCircle.position.y = -2;
+    scene.add(magicCircle);
+
+    // 樱花粒子
+    const sakuraGeo = new THREE.BufferGeometry();
+    const sakuraCount = 400;
+    const positions = new Float32Array(sakuraCount * 3);
+    for(let i=0; i<sakuraCount*3; i++) positions[i] = (Math.random() - 0.5) * 40;
+    sakuraGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const sakuraMat = new THREE.PointsMaterial({ 
+        size: 0.2, 
+        map: createSakuraTexture(), 
+        transparent: true, 
+        blending: THREE.AdditiveBlending,
+        depthWrite: false 
+    });
+    particles = new THREE.Points(sakuraGeo, sakuraMat);
+    scene.add(particles);
+
+    createCards();
+    window.addEventListener('resize', onWindowResize);
+    animate();
+}
+
+// 3. 卡牌系统
+function createCards() {
+    const geometry = new THREE.BoxGeometry(CONFIG.cardWidth, CONFIG.cardHeight, 0.05);
+    
+    // 默认材质
+    const defaultFront = new THREE.MeshPhongMaterial({ color: 0xffffff });
+    const defaultBack = new THREE.MeshPhongMaterial({ color: 0x8b0000 });
+
+    for (let i = 0; i < CONFIG.cardCount; i++) {
+        const materials = [
+            new THREE.MeshPhongMaterial({ color: 0xd4af37 }), // side
+            new THREE.MeshPhongMaterial({ color: 0xd4af37 }), // side
+            new THREE.MeshPhongMaterial({ color: 0xd4af37 }), // side
+            new THREE.MeshPhongMaterial({ color: 0xd4af37 }), // side
+            defaultFront, // front
+            defaultBack   // back
+        ];
+        
+        const card = new THREE.Mesh(geometry, materials);
+        card.position.set(0, i * 0.06, 0); // 初始堆叠
+        card.rotation.x = -Math.PI / 2;
+        scene.add(card);
+        cards.push(card);
+    }
+}
+
+// 4. 手势逻辑处理
+function handleGesture(gesture, pointerPos = {x:0, y:0}) {
+    if (gesture === lastGesture && gesture !== "POINTING") return;
+    lastGesture = gesture;
+    document.getElementById('gesture-status').innerText = `检测到：${gesture}`;
+
+    if (gesture === "PALM") {
+        unseal();
+    } else if (gesture === "FIST") {
+        seal();
+    } else if (gesture === "POINTING") {
+        raycastCard(pointerPos);
+    }
+}
+
+function unseal() {
+    isUnsealed = true;
+    selectedCard = null;
+    cards.forEach((card, i) => {
+        const angle = (i / cards.length) * Math.PI * 2;
+        const radius = 7;
+        gsap.to(card.position, {
+            x: Math.cos(angle) * radius,
+            y: 1 + Math.sin(i * 0.5) * 0.5,
+            z: Math.sin(angle) * radius,
+            duration: 1.5,
+            ease: "expo.out"
+        });
+        gsap.to(card.rotation, {
+            x: 0,
+            y: -angle + Math.PI/2,
+            z: 0,
+            duration: 1.5
+        });
+    });
+}
+
+function seal() {
+    isUnsealed = false;
+    selectedCard = null;
+    cards.forEach((card, i) => {
+        gsap.to(card.position, { x: 0, y: i * 0.06, z: 0, duration: 1, ease: "back.in(1.2)" });
+        gsap.to(card.rotation, { x: -Math.PI / 2, y: 0, z: 0, duration: 1 });
+    });
+}
+
+function raycastCard(pos) {
+    if (!isUnsealed) return;
+    
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2(pos.x * 2 - 1, -pos.y * 2 + 1);
+    raycaster.setFromCamera(mouse, camera);
+    
+    const intersects = raycaster.intersectObjects(cards);
+    if (intersects.length > 0) {
+        const target = intersects[0].object;
+        if (selectedCard === target) return;
+        
+        selectedCard = target;
+        // 放大展示动画
+        gsap.to(target.position, { x: 0, y: 2, z: 6, duration: 0.8, ease: "power2.out" });
+        gsap.to(target.rotation, { x: 0, y: Math.PI * 2, z: 0, duration: 0.8 });
+    }
+}
+
+// 5. MediaPipe 手势识别
+function initMediaPipe() {
+    const videoElement = document.getElementById('webcam');
+    const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.7
+    });
+
+    hands.onResults((results) => {
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const landmarks = results.multiHandLandmarks[0];
+            const gesture = recognizeGesture(landmarks);
+            const indexFinger = landmarks[8];
+            handleGesture(gesture, { x: indexFinger.x, y: indexFinger.y });
+        }
+    });
+
+    const cameraUtils = new Camera(videoElement, {
+        onFrame: async () => {
+            await hands.send({ image: videoElement });
+        },
+        width: 640,
+        height: 480
+    });
+    cameraUtils.start().then(() => {
+        document.getElementById('loader').style.opacity = 0;
+        setTimeout(() => document.getElementById('loader').remove(), 500);
+    });
+}
+
+function recognizeGesture(lm) {
+    // 简易手势算法：比较指尖与指根的距离
+    const getDist = (p1, p2) => Math.sqrt((p1.x-p2.x)**2 + (p1.y-p2.y)**2);
+    
+    const isOpen = getDist(lm[8], lm[5]) > 0.15 && getDist(lm[12], lm[9]) > 0.15;
+    const isFist = getDist(lm[8], lm[5]) < 0.08 && getDist(lm[12], lm[9]) < 0.08;
+    const isPointing = getDist(lm[8], lm[5]) > 0.15 && getDist(lm[12], lm[9]) < 0.08;
+
+    if (isPointing) return "POINTING";
+    if (isOpen) return "PALM";
+    if (isFist) return "FIST";
+    return "UNKNOWN";
+}
+
+// 6. 辅助功能与渲染循环
+function animate() {
+    requestAnimationFrame(animate);
+    const delta = clock?.getElapsedTime() || 0;
+
+    if (magicCircle) magicCircle.rotation.z += 0.005;
+
+    if (particles) {
+        const positions = particles.geometry.attributes.position.array;
+        for (let i = 0; i < positions.length; i += 3) {
+            positions[i+1] -= 0.02; // 下落
+            if (positions[i+1] < -5) positions[i+1] = 15;
+            positions[i] += Math.sin(Date.now() * 0.001 + i) * 0.01; // 飘动
+        }
+        particles.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // 散开状态下的浮动效果
+    if (isUnsealed && !selectedCard) {
+        cards.forEach((card, i) => {
+            card.position.y += Math.sin(Date.now() * 0.002 + i) * 0.005;
+        });
+    }
+
+    renderer.render(scene, camera);
+}
+
+function onWindowResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+function toggleFullscreen() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+    else document.exitFullscreen();
+}
+
+// 纹理上传处理
+document.getElementById('card-fronts').addEventListener('change', (e) => {
+    const files = Array.from(e.target.files);
+    files.forEach((file, i) => {
+        if (i >= cards.length) return;
+        const url = URL.createObjectURL(file);
+        new THREE.TextureLoader().load(url, tex => {
+            cards[i].material[4].map = tex;
+            cards[i].material[4].needsUpdate = true;
+        });
+    });
+});
+
+document.getElementById('card-back').addEventListener('change', (e) => {
+    const url = URL.createObjectURL(e.target.files[0]);
+    new THREE.TextureLoader().load(url, tex => {
+        cards.forEach(card => {
+            card.material[5].map = tex;
+            card.material[5].needsUpdate = true;
+        });
+    });
+});
+
+// 初始化启动
+clock = new THREE.Clock();
+initScene();
+initMediaPipe();
+
+</script>
+</body>
+</html>
