@@ -72,6 +72,34 @@
       inset: 0;
     }
 
+    #gesture-guide {
+      position: fixed;
+      top: 20px;
+      left: 20px;
+      background: rgba(0, 0, 0, 0.6);
+      /* 半透明黑色背景 */
+      border: 1px solid var(--magic-gold);
+      border-radius: 8px;
+      padding: 10px 15px;
+      color: var(--magic-gold);
+      font-family: sans-serif;
+      font-size: 14px;
+      line-height: 1.6;
+      z-index: 1000;
+    }
+
+    #gesture-guide.show {
+      opacity: 1;
+      /* 显示状态 */
+    }
+
+    #gesture-guide p {
+      margin: 0;
+      /* 移除段落默认外边距 */
+      white-space: nowrap;
+      /* 防止文本换行 */
+    }
+
     @media screen and (max-width: 768px) {
 
       /* 针对手机端缩小 UI 或调整画布比例 */
@@ -86,6 +114,12 @@
 <body>
 
   <div id="magic-cursor"></div>
+  <div id="gesture-guide">
+    <p>🖐️ 解除封印 / 退出查看</p>
+    <p>✊ 封印</p>
+    <p>☝️ 移动光标</p>
+    <p>🤟 选中卡牌</p>
+  </div>
   <div id="loader">
     <p>正在注入双重铭文魔力...</p>
   </div>
