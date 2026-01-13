@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <title>库洛魔法阵：双重铭文终极版</title>
+  <style>
+    :root {
+      --magic-gold: #d4af37;
+    }
+
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #050010;
+      cursor: none;
+    }
+
+    #magic-cursor {
+      position: fixed;
+      width: 40px;
+      height: 40px;
+      border: 2px solid var(--magic-gold);
+      border-radius: 50%;
+      pointer-events: none;
+      z-index: 1000;
+      box-shadow: 0 0 15px var(--magic-gold), inset 0 0 10px var(--magic-gold);
+      display: none;
+      transform: translate(-50%, -50%);
+      transition: width 0.3s, height 0.3s;
+    }
+
+    #magic-cursor.active {
+      width: 70px;
+      height: 70px;
+      box-shadow: 0 0 30px #ffd700;
+    }
+
+    #loader {
+      position: fixed;
+      inset: 0;
+      background: #050010;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 2000;
+      color: var(--magic-gold);
+      font-family: serif;
+    }
+
+    #video-container {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      width: 180px;
+      height: 135px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--magic-gold);
+      transform: scaleX(-1);
+      opacity: 0.5;
+    }
+
+    #webcam {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    canvas#scene {
+      position: fixed;
+      inset: 0;
+    }
+
+    @media screen and (max-width: 768px) {
+
+      /* 针对手机端缩小 UI 或调整画布比例 */
+      #video-container {
+        width: 120px;
+        height: 90px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="magic-cursor"></div>
+  <div id="loader">
+    <p>正在注入双重铭文魔力...</p>
+  </div>
+  <div id="video-container"><video id="webcam" autoplay playsinline></video></div>
+  <canvas id="scene"></canvas>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.2/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+  <script>
+    let scene, camera, renderer, raycaster, clock;
+    let ringOuter, ringInner, hex1, hex2, shapeSquare, shapeTriangle;
+    let cards = [];
+    let sakuraAmbient, sakuraBurst;
+    let isUnsealed = false, viewingCard = null;
+    let mouse = new THREE.Vector2();
+
+    window.currentRadius = 0;
+    window.targetY = 0;
+    let cardAngles = [];
+
+    const PATH_CONFIG = { frontPrefix: 'img/', frontExt: '.jpg', backPath: 'back/back.png', count: 12 };
+
+    /** --- 1. 终极版双铭文纹理生成 --- **/
+
+    function createInscriptionTexture (radius, text, fontSize) {
+      const size = 1024; const canvas = document.createElement('canvas');
+      canvas.width = size; canvas.height = size;
+      const ctx = canvas.getContext('2d'); const center = size / 2;
+
+      ctx.strokeStyle = "#d4af37"; ctx.lineWidth = 6;
+      ctx.shadowBlur = 12; ctx.shadowColor = "#ffd700";
+
+      // 绘制该层铭文对应的内外边框圆
+      ctx.beginPath(); ctx.arc(center, center, radius + 25, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(center, center, radius - 25, 0, Math.PI * 2); ctx.stroke();
+
+      // 绘制铭文
+      ctx.font = `bold ${fontSize}px serif`; ctx.fillStyle = "#d4af37";
+      const chars = text.split("");
+      for (let i = 0; i < chars.length; i++) {
+        ctx.save(); ctx.translate(center, center);
+        ctx.rotate(i * Math.PI * 2 / chars.length);
+        ctx.fillText(chars[i], 0, -radius + (fontSize / 3));
+        ctx.restore();
+      }
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    function createHexTexture () {
+      const size = 1024; const canvas = document.createElement('canvas'); canvas.width = size; canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 12;
+      const drawTri = (rot) => {
+        ctx.save(); ctx.translate(512, 512); ctx.rotate(rot);
+        ctx.beginPath(); for (let i = 0; i < 3; i++) { const a = (i * Math.PI * 2 / 3) - Math.PI / 2; ctx.lineTo(Math.cos(a) * 380, Math.sin(a) * 380); }
+        ctx.closePath(); ctx.stroke(); ctx.restore();
+      };
+      drawTri(0); drawTri(Math.PI); return new THREE.CanvasTexture(canvas);
+    }
+
+    function createShapeTexture (type) {
+      const size = 512; const canvas = document.createElement('canvas'); canvas.width = size; canvas.height = size;
+      const ctx = canvas.getContext('2d'); const center = size / 2; const radius = 180;
+      ctx.strokeStyle = "#d4af37"; ctx.lineWidth = 8;
+      const sides = type === 'square' ? 4 : 3;
+      const pts = [];
+      ctx.beginPath();
+      for (let i = 0; i < sides; i++) {
+        const a = (i * Math.PI * 2 / sides) - Math.PI / 2;
+        const x = center + Math.cos(a) * radius; const y = center + Math.sin(a) * radius;
+        pts.push({ x, y });
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath(); ctx.stroke();
+      pts.forEach(p => { ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, Math.PI * 2); ctx.stroke(); });
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    /** 1. 强化版樱花贴图 (让花瓣边缘更柔和) **/
+    function createSakuraTexture () {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128; canvas.height = 128; // 提高贴图分辨率
+      const ctx = canvas.getContext('2d');
+
+      // 渐变色：从中心粉白到边缘粉色
+      const grd = ctx.createRadialGradient(64, 64, 5, 64, 64, 50);
+      grd.addColorStop(0, '#ffffff');
+      grd.addColorStop(0.4, '#ffb7c5');
+      grd.addColorStop(1, 'rgba(255, 183, 197, 0)');
+
+      ctx.fillStyle = grd;
+      // 绘制爱心形花瓣
+      ctx.beginPath();
+      ctx.moveTo(64, 30);
+      ctx.bezierCurveTo(90, 10, 110, 50, 64, 120);
+      ctx.bezierCurveTo(18, 50, 38, 10, 64, 30);
+      ctx.fill();
+      return new THREE.CanvasTexture(canvas);
+    }
+
+
+
+    /** --- 2. 初始化 --- **/
+
+    function init () {
+      scene = new THREE.Scene(); clock = new THREE.Clock(); raycaster = new THREE.Raycaster();
+      camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.set(0, 25, 12); camera.lookAt(0, 0, 0);
+
+      renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('scene'), antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+      // 构建法阵层级
+      const geoOuter = new THREE.PlaneGeometry(24, 24);
+      const geoInner = new THREE.PlaneGeometry(18, 18);
+      const geoMid = new THREE.PlaneGeometry(13, 13);
+      const geoSmall = new THREE.PlaneGeometry(8, 8);
+
+      // 外铭文环
+      ringOuter = new THREE.Mesh(geoOuter, new THREE.MeshBasicMaterial({
+        map: createInscriptionTexture(480, "★ LIBERATIO ARCANA ★ CLOW REED ★ CARD CAPTOR ★ ", 32),
+        transparent: true, blending: THREE.AdditiveBlending
+      }));
+      // 内铭文环
+      ringInner = new THREE.Mesh(geoInner, new THREE.MeshBasicMaterial({
+        map: createInscriptionTexture(360, "★ DARKNESS ★ WINDY ★ SHADOW ★ FLOWER ★ FIREY ★ ", 28),
+        transparent: true, blending: THREE.AdditiveBlending
+      }));
+
+      hex1 = new THREE.Mesh(geoOuter, new THREE.MeshBasicMaterial({ map: createHexTexture(), transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending }));
+      hex2 = new THREE.Mesh(geoOuter, new THREE.MeshBasicMaterial({ map: createHexTexture(), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending }));
+      shapeSquare = new THREE.Mesh(geoMid, new THREE.MeshBasicMaterial({ map: createShapeTexture('square'), transparent: true, blending: THREE.AdditiveBlending }));
+      shapeTriangle = new THREE.Mesh(geoSmall, new THREE.MeshBasicMaterial({ map: createShapeTexture('triangle'), transparent: true, blending: THREE.AdditiveBlending }));
+
+      const layers = [ringOuter, ringInner, hex1, hex2, shapeSquare, shapeTriangle];
+      layers.forEach((m, i) => {
+        m.rotation.x = -Math.PI / 2; m.position.y = -4.5 + (i * 0.02);
+        scene.add(m);
+      });
+
+      // 樱花
+      const sTex = createSakuraTexture();
+      /** 2. 樱花系统更新 (关键：加大 size) **/
+
+      // 环境飘落樱花 (Ambient)
+      const ambMat = new THREE.PointsMaterial({
+        size: 1.2,          // 原来是 0.2，现在大幅增加
+        map: sTex,
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,  // 防止黑色方块遮挡背景
+        blending: THREE.NormalBlending
+      });
+
+      // 解封爆发樱花 (Burst)
+      const bstMat = new THREE.PointsMaterial({
+        size: 1.8,          // 解封瞬间的花瓣更大，更有视觉冲击力
+        map: sTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending // 爆发时让花瓣自带光效
+      });
+      const ambGeo = new THREE.BufferGeometry();
+      const ambPos = new Float32Array(300 * 3); for (let i = 0; i < 900; i++) ambPos[i] = (Math.random() - 0.5) * 50;
+      ambGeo.setAttribute('position', new THREE.BufferAttribute(ambPos, 3));
+      sakuraAmbient = new THREE.Points(ambGeo, ambMat)
+      scene.add(sakuraAmbient);
+
+      const bstGeo = new THREE.BufferGeometry();
+      const bstPos = new Float32Array(800 * 3); bstGeo.setAttribute('position', new THREE.BufferAttribute(bstPos, 3));
+      sakuraBurst = new THREE.Points(bstGeo, bstMat);
+      sakuraBurst.userData.vel = new Float32Array(800 * 3);
+      scene.add(sakuraBurst);
+
+      // 卡牌
+      const cGeo = new THREE.BoxGeometry(3, 5.2, 0.1);
+      const loader = new THREE.TextureLoader();
+      const backTex = loader.load(PATH_CONFIG.backPath);
+      for (let i = 0; i < PATH_CONFIG.count; i++) {
+        const frontTex = loader.load(`${PATH_CONFIG.frontPrefix}${i + 1}${PATH_CONFIG.frontExt}`);
+        const mats = [
+          new THREE.MeshPhongMaterial({ color: 0x332211 }), new THREE.MeshPhongMaterial({ color: 0x332211 }),
+          new THREE.MeshPhongMaterial({ color: 0x332211 }), new THREE.MeshPhongMaterial({ color: 0x332211 }),
+          new THREE.MeshPhongMaterial({ map: frontTex }), new THREE.MeshPhongMaterial({ map: backTex })
+        ];
+        const card = new THREE.Mesh(cGeo, mats);
+        card.userData = { angleOffset: (i / PATH_CONFIG.count) * Math.PI * 2, isReturning: false, returnFactor: 0 };
+        scene.add(card); cards.push(card);
+        cardAngles.push(card.userData.angleOffset);
+      }
+
+      scene.add(new THREE.AmbientLight(0xffffff, 2));
+      initMediaPipe();
+      animate();
+    }
+
+    /** --- 3. 动作逻辑 --- **/
+
+    function unseal () {
+      isUnsealed = true;
+      gsap.to(camera.position, { x: 0, y: 12, z: 28, duration: 2.5, ease: "power2.inOut" });
+      gsap.to(window, { currentRadius: 8, targetY: 1.5, duration: 1.5 });
+
+      sakuraBurst.material.opacity = 1;
+      const p = sakuraBurst.geometry.attributes.position;
+      const v = sakuraBurst.userData.vel;
+      for (let i = 0; i < p.count; i++) {
+        p.setXYZ(i, 0, 0, 0);
+        v[i * 3] = (Math.random() - 0.5) * 0.8; v[i * 3 + 1] = Math.random() * 0.5; v[i * 3 + 2] = (Math.random() - 0.5) * 0.8;
+      }
+      gsap.to(sakuraBurst.material, { opacity: 0, duration: 2 });
+    }
+
+    function seal () {
+      isUnsealed = false; viewingCard = null;
+      gsap.to(camera.position, { x: 0, y: 25, z: 12, duration: 1.5 });
+      gsap.to(window, { currentRadius: 0, targetY: 0, duration: 1.2 });
+      cards.forEach(card => {
+        gsap.killTweensOf(card.scale); card.userData.isReturning = false;
+        gsap.to(card.scale, { x: 1, y: 1, z: 1, duration: 0.8 });
+      });
+    }
+
+    function exitViewMode () {
+      if (!viewingCard) return;
+      const card = viewingCard; viewingCard = null;
+      document.getElementById('magic-cursor').style.opacity = '1';
+      card.userData.isReturning = true;
+      gsap.killTweensOf(card.scale);
+      gsap.to(card.scale, { x: 1, y: 1, z: 1, duration: 0.8 });
+      gsap.to(card.userData, { returnFactor: 1, duration: 1, onComplete: () => card.userData.isReturning = false });
+    }
+
+    /** --- 4. 渲染循环 --- **/
+
+    function animate () {
+      requestAnimationFrame(animate);
+      const time = clock.getElapsedTime();
+      camera.lookAt(0, -2, 0);
+
+      // 魔法阵各层级旋转逻辑
+      if (ringOuter) ringOuter.rotation.z += 0.002;
+      if (ringInner) ringInner.rotation.z -= 0.003; // 反向旋转
+      if (hex1) hex1.rotation.z += 0.01;
+      if (hex2) hex2.rotation.z -= 0.008;
+      if (shapeSquare) shapeSquare.rotation.z -= 0.012;
+      if (shapeTriangle) shapeTriangle.rotation.z += 0.02;
+
+      cards.forEach((card, i) => {
+        cardAngles[i] += 0.005;
+        const a = cardAngles[i];
+        const orbitX = Math.cos(a) * window.currentRadius;
+        const orbitZ = Math.sin(a) * window.currentRadius;
+        const orbitY = window.targetY + Math.sin(time + i) * 0.1;
+
+        if (card === viewingCard) return;
+        if (card.userData.isReturning) {
+          card.position.lerp(new THREE.Vector3(orbitX, orbitY, orbitZ), 0.1);
+          card.rotation.y = THREE.MathUtils.lerp(card.rotation.y, -a + Math.PI / 2, 0.1);
+          card.rotation.x = THREE.MathUtils.lerp(card.rotation.x, 0, 0.1);
+        } else {
+          if (isUnsealed || window.currentRadius > 0.1) {
+            card.position.set(orbitX, orbitY, orbitZ);
+            card.rotation.set(0, -a + Math.PI / 2, 0);
+          } else {
+            card.position.set(0, i * 0.12, 0); card.rotation.set(Math.PI / 2, 0, 0);
+          }
+        }
+      });
+
+      // 粒子维护
+      if (sakuraAmbient) {
+        const p = sakuraAmbient.geometry.attributes.position;
+        for (let i = 0; i < p.count; i++) { p.array[i * 3 + 1] -= 0.03; if (p.array[i * 3 + 1] < -15) p.array[i * 3 + 1] = 25; }
+        p.needsUpdate = true;
+      }
+      if (sakuraBurst && sakuraBurst.material.opacity > 0) {
+        const p = sakuraBurst.geometry.attributes.position;
+        const v = sakuraBurst.userData.vel;
+        for (let i = 0; i < p.count; i++) { p.array[i * 3] += v[i * 3]; p.array[i * 3 + 1] += v[i * 3 + 1]; p.array[i * 3 + 2] += v[i * 3 + 2]; v[i * 3 + 1] -= 0.005; }
+        p.needsUpdate = true;
+      }
+      renderer.render(scene, camera);
+    }
+
+    function handleGesture (res) {
+      const cursor = document.getElementById('magic-cursor');
+      if (!res.multiHandLandmarks || res.multiHandLandmarks.length === 0) {
+        cursor.style.display = 'none';
+        return;
+      }
+
+      const lm = res.multiHandLandmarks[0];
+      const dist = (p1, p2) => Math.hypot(p1.x - p2.x, p1.y - p2.y);
+
+      // 1. 各手指伸缩状态判定 (基于指尖与第二关节的相对高度)
+      const isIndexActive = lm[8].y < lm[6].y;   // 食指伸
+      const isMiddleActive = lm[12].y < lm[10].y; // 中指伸
+      const isRingActive = lm[16].y < lm[14].y;   // 无名指伸
+      const isPinkyActive = lm[20].y < lm[18].y;  // 小指伸
+      const isThumbActive = dist(lm[4], lm[5]) > 0.12; // 拇指展开
+
+      // 2. 核心状态机逻辑
+
+      // [解除封印] 🖐️：五指全开
+      const isHandOpen = isIndexActive && isMiddleActive && isRingActive && isPinkyActive && isThumbActive;
+
+      // [封印/回位] ✊：五指全缩
+      const isFist = !isIndexActive && !isMiddleActive && !isRingActive && !isPinkyActive;
+
+      // [鼠标跟随] ☝️：仅食指伸，其他（中、无、小）缩
+      const isPointing = isIndexActive && !isMiddleActive && !isRingActive && !isPinkyActive;
+
+      // [触发查看模式] 🤟：拇指+食指+小指伸，中指+无名指缩
+      const isCastGesture = isThumbActive && isIndexActive && isPinkyActive && !isMiddleActive && !isRingActive;
+
+      // ---------------------------------------------------------
+      // 执行逻辑
+      if (isHandOpen && !isUnsealed) unseal();
+      if (isFist && isUnsealed) seal();
+
+      // 控制准星显示：只有在 ☝️(移动) 或 🤟(查看) 状态下显示
+      if (isUnsealed && (isPointing || isCastGesture) && !viewingCard) {
+        const mx = 1 - lm[8].x;
+        cursor.style.left = `${mx * window.innerWidth}px`;
+        cursor.style.top = `${lm[8].y * window.innerHeight}px`;
+        cursor.style.display = 'block';
+
+        mouse.x = (mx * 2) - 1;
+        mouse.y = -(lm[8].y * 2) + 1;
+
+        raycaster.setFromCamera(mouse, camera);
+        const intersects = raycaster.intersectObjects(cards);
+        let hovered = intersects.length > 0 ? intersects[0].object : null;
+
+        if (hovered) {
+          cursor.classList.add('active');
+
+          // 如果做出“法印”手势，立即触发查看
+          if (isCastGesture) {
+            viewingCard = hovered;
+            gsap.to(viewingCard.position, { x: 0, y: 7, z: 18, duration: 0.8, ease: "back.out(1.2)" });
+            gsap.to(viewingCard.rotation, { x: 0, y: Math.PI * 2, z: 0, duration: 0.8 });
+            gsap.to(viewingCard.scale, { x: 2, y: 2, z: 2, duration: 0.8 });
+          }
+        } else {
+          cursor.classList.remove('active');
+        }
+      } else if (!viewingCard) {
+        cursor.style.display = 'none';
+      }
+
+      // [退出查看]：在查看模式下，张开五指 (🖐️) 飞回
+      if (viewingCard && isHandOpen) {
+        exitViewMode();
+      }
+    }
+
+    function initMediaPipe () {
+      const video = document.getElementById('webcam');
+
+      // 1. 判断是否为移动端
+      const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+
+      // 2. 根据设备类型设置相机参数
+      const cameraConfig = {
+        onFrame: async () => {
+          await hands.send({ image: video });
+        },
+        width: isMobile ? 480 : 640,  // 移动端降低分辨率以提升性能
+        height: isMobile ? 640 : 480,
+        facingMode: isMobile ? 'user' : 'environment' // 移动端强制前置，PC默认
+      };
+
+      const hands = new Hands({
+        locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+      });
+
+      // 移动端性能优化：降低模型复杂度
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: isMobile ? 0 : 1, // 0 速度快但精度略低，适合手机
+        minDetectionConfidence: 0.75
+      });
+
+      hands.onResults(handleGesture);
+
+      new Camera(video, cameraConfig).start()
+        .then(() => {
+          document.getElementById('loader').style.opacity = 0;
+          console.log(isMobile ? "移动端模式已启动" : "PC端模式已启动");
+        })
+        .catch(err => {
+          alert("无法获取摄像头权限，请确保使用 HTTPS 访问或检查权限设置。");
+        });
+    }
+
+    init();
+  </script>
+</body>
+
+</html>
